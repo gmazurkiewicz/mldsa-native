@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdint.h>
 #include "../mldsa/src/sign.h"
 #include "../mldsa/src/sys.h"
 #include "notrandombytes/notrandombytes.h"
@@ -149,6 +150,54 @@ static int test_sign_pre_hash(void)
                                                 CTXLEN, rnd, sk) == 0);
   CHECK(crypto_sign_verify_pre_hash_shake256(sig, siglen, m, MLEN, ctx, CTXLEN,
                                              pk) == 0);
+
+  return 0;
+}
+
+/* Test the streaming verify API using the buffer-based wrappers. */
+static int test_stream_verify(void)
+{
+  uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES];
+  uint8_t sk[MLDSA_CRYPTO_SECRETKEYBYTES];
+  uint8_t sm[MLEN + MLDSA_CRYPTO_BYTES];
+  uint8_t m[MLEN];
+  uint8_t ctx[CTXLEN];
+  size_t smlen;
+  size_t state_size;
+
+  /* Keypair, context and message */
+  CHECK(crypto_sign_keypair(pk, sk) == 0);
+  randombytes(ctx, CTXLEN);
+  MLD_CT_TESTING_SECRET(ctx, sizeof(ctx));
+  randombytes(m, MLEN);
+  MLD_CT_TESTING_SECRET(m, MLEN);
+
+  /* Create signed message */
+  CHECK(crypto_sign(sm, &smlen, m, MLEN, ctx, CTXLEN, sk) == 0);
+
+  /* Allocate opaque state buffer */
+  state_size = crypto_sign_verify_stream_state_size();
+  if (state_size == 0)
+  {
+    fprintf(stderr, "ERROR: crypto_sign_verify_stream_state_size returned 0\n");
+    return 1;
+  }
+
+  uint8_t statebuf[state_size];
+
+  /* Initialize streaming verify with public key and context */
+  CHECK(crypto_sign_verify_stream_init_buf(statebuf, pk, ctx, CTXLEN) == 0);
+
+  /* Feed the message in two fragments to exercise streaming update */
+  size_t first = MLEN / 2;
+  CHECK(crypto_sign_verify_stream_update_buf(statebuf, m, first) == 0);
+  CHECK(crypto_sign_verify_stream_update_buf(statebuf, m + first, MLEN - first) == 0);
+
+  /* Finalize with the signature (signature is at start of sm) */
+  CHECK(crypto_sign_verify_stream_final_buf(statebuf, sm, MLDSA_CRYPTO_BYTES, pk) == 0);
+
+  /* Release/zeroize state buffer */
+  crypto_sign_verify_stream_release_buf(statebuf);
 
   return 0;
 }
@@ -385,6 +434,7 @@ int main(void)
     r |= test_sign_extmu();
     r |= test_sign_pre_hash();
     r |= test_pk_from_sk();
+    r |= test_stream_verify();
     if (r)
     {
       return 1;

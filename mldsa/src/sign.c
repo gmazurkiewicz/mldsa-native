@@ -992,23 +992,27 @@ int crypto_sign_verify(const uint8_t *sig, size_t siglen, const uint8_t *m,
                        size_t mlen, const uint8_t *ctx, size_t ctxlen,
                        const uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES])
 {
-  MLD_ALIGN uint8_t pre[MLD_DOMAIN_SEPARATION_MAX_BYTES];
-  size_t pre_len;
+  mld_shake256ctx st;
   int ret;
 
-  pre_len = mld_prepare_domain_separation_prefix(pre, NULL, 0, ctx, ctxlen,
-                                                 MLD_PREHASH_NONE);
-  if (pre_len == 0)
+  /* Initialize streaming verification (absorbs H(pk) and the domain prefix). */
+  ret = crypto_sign_verify_stream_init(&st, pk, ctx, ctxlen);
+  if (ret != 0)
   {
-    ret = MLD_ERR_FAIL;
-    goto cleanup;
+    return ret;
   }
 
-  ret = crypto_sign_verify_internal(sig, siglen, m, mlen, pre, pre_len, pk, 0);
+  /* Absorb the full message (single-buffer path). */
+  ret = crypto_sign_verify_stream_update(&st, m, mlen);
+  if (ret != 0)
+  {
+    /* Ensure backend release/zeroization happens. */
+    mld_shake256_release(&st);
+    return ret;
+  }
 
-cleanup:
-  /* @[FIPS204, Section 3.6.3] Destruction of intermediate values. */
-  mld_zeroize(pre, sizeof(pre));
+  /* Finalize streaming verify: squeezes mu and delegates to extmu verifier. */
+  ret = crypto_sign_verify_stream_final(&st, sig, siglen, pk);
 
   return ret;
 }
@@ -1150,6 +1154,146 @@ int crypto_sign_signature_pre_hash_shake256(
   /* @[FIPS204, Section 3.6.3] Destruction of intermediate values. */
   mld_zeroize(ph, sizeof(ph));
   return ret;
+}
+
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_init(mld_shake256ctx *state,
+                                  const uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES],
+                                  const uint8_t *ctx, size_t ctxlen)
+{
+  MLD_ALIGN uint8_t hpk[MLDSA_CRHBYTES];
+  uint8_t pre[MLD_DOMAIN_SEPARATION_MAX_BYTES];
+  size_t pre_len;
+
+  /* Prepare domain separation prefix for pure ML-DSA */
+  pre_len = mld_prepare_domain_separation_prefix(pre, NULL, 0, ctx, ctxlen,
+                                                 MLD_PREHASH_NONE);
+  if (pre_len == 0)
+  {
+    return MLD_ERR_FAIL;
+  }
+
+  /* Compute H(pk) */
+  mld_H(hpk, MLDSA_CRHBYTES, pk, MLDSA_CRYPTO_PUBLICKEYBYTES, NULL, 0, NULL,
+        0);
+
+  /* Initialize XOF and absorb H(pk) || prefix */
+  mld_shake256_init(state);
+  mld_shake256_absorb(state, hpk, MLDSA_CRHBYTES);
+  if (pre_len > 0)
+  {
+    mld_shake256_absorb(state, pre, pre_len);
+  }
+
+  /* Zeroize temporaries */
+  mld_zeroize(hpk, sizeof(hpk));
+  mld_zeroize(pre, sizeof(pre));
+  return 0;
+}
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_update(mld_shake256ctx *state,
+                                    const uint8_t *m, size_t mlen)
+{
+  if (mlen == 0)
+  {
+    return 0;
+  }
+  mld_shake256_absorb(state, m, mlen);
+  return 0;
+}
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_final(mld_shake256ctx *state,
+                                   const uint8_t *sig, size_t siglen,
+                                   const uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES])
+{
+  MLD_ALIGN uint8_t mu[MLDSA_CRHBYTES];
+  int ret;
+
+  mld_shake256_finalize(state);
+  mld_shake256_squeeze(mu, MLDSA_CRHBYTES, state);
+
+  /* Delegate to existing API that verifies from pre-hash (mu) */
+  ret = crypto_sign_verify_extmu(sig, siglen, mu, pk);
+
+  /* Clean up */
+  mld_zeroize(mu, sizeof(mu));
+  mld_shake256_release(state);
+  return ret;
+}
+
+/* Buffer-based wrappers for the streaming API
+ * These allow callers to allocate an opaque byte buffer (no need to
+ * know the concrete `mld_shake256ctx` type) of sufficient size and pass
+ * it to the library. This avoids exposing internal FIPS202 headers.
+ */
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+size_t crypto_sign_verify_stream_state_size(void)
+{
+  return sizeof(mld_shake256ctx);
+}
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_init_buf(void *statebuf,
+                                      const uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES],
+                                      const uint8_t *ctx, size_t ctxlen)
+{
+  if (statebuf == NULL)
+  {
+    return MLD_ERR_FAIL;
+  }
+  return crypto_sign_verify_stream_init((mld_shake256ctx *)statebuf, pk, ctx,
+                                        ctxlen);
+}
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_update_buf(void *statebuf, const uint8_t *m,
+                                        size_t mlen)
+{
+  if (statebuf == NULL)
+  {
+    return MLD_ERR_FAIL;
+  }
+  return crypto_sign_verify_stream_update((mld_shake256ctx *)statebuf, m,
+                                          mlen);
+}
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_final_buf(void *statebuf, const uint8_t *sig,
+                                       size_t siglen,
+                                       const uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES])
+{
+  if (statebuf == NULL)
+  {
+    return MLD_ERR_FAIL;
+  }
+  int ret = crypto_sign_verify_stream_final((mld_shake256ctx *)statebuf, sig,
+                                           siglen, pk);
+  /* Zeroize the opaque buffer to clear sensitive state */
+  mld_zeroize(statebuf, sizeof(mld_shake256ctx));
+  return ret;
+}
+
+MLD_EXTERNAL_API
+void crypto_sign_verify_stream_release_buf(void *statebuf)
+{
+  if (statebuf == NULL)
+  {
+    return;
+  }
+  /* Release any backend resources if needed (XOF release expects concrete
+   * context pointer). Cast and call release. */
+  mld_shake256_release((mld_shake256ctx *)statebuf);
+  mld_zeroize(statebuf, sizeof(mld_shake256ctx));
 }
 
 MLD_MUST_CHECK_RETURN_VALUE

@@ -17,6 +17,9 @@
 #include "expected_signatures.h"
 #include "test_only_rng/notrandombytes.h"
 
+/* Prototype for streaming example implemented in stream_verify.c */
+#include "stream_verify.h"
+
 #define CHECK(x)                                              \
   do                                                          \
   {                                                           \
@@ -129,6 +132,10 @@ int main(void)
 #endif /* MLD_CONFIG_KEYGEN_PCT */
 
   printf("Signature verification completed successfully!\n");
+
+  /* Run streaming verification example (splits message and uses streaming API) */
+  printf("\nRunning streaming verify example...\n");
+  CHECK(stream_verify_main() == 0);
 
   printf("\nAll tests passed! ML-DSA signature verification successful.\n");
   return 0;

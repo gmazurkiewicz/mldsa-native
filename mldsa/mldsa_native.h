@@ -195,7 +195,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
-
+/* Forward-declare the SHAKE-256 context type used by the streaming API. */
+typedef struct mld_shake256ctx mld_shake256ctx;
 /*************************************************
  * Name:        crypto_sign_keypair_internal
  *
@@ -203,20 +204,17 @@
  *              When MLD_CONFIG_KEYGEN_PCT is set, performs a Pairwise
  *              Consistency Test (PCT) as required by FIPS 140-3 IG.
  *
- * Arguments:
- *     - uint8_t pk[MLDSA_PUBLICKEYBYTES(MLD_CONFIG_API_PARAMETER_SET)]:
- *           output public key
- *     - uint8_t sk[MLDSA_SECRETKEYBYTES(MLD_CONFIG_API_PARAMETER_SET)]:
- *           output private key
- *     - const uint8_t seed[MLDSA_SEEDBYTES]:
- *           input random seed
+ * Arguments:   - uint8_t pk[MLDSA_PUBLICKEYBYTES(MLD_CONFIG_API_PARAMETER_SET)]:
+ *            output public key
+ *              - uint8_t sk[MLDSA_SECRETKEYBYTES(MLD_CONFIG_API_PARAMETER_SET)]:
+ *            output private key
+ *              - const uint8_t seed[MLDSA_SEEDBYTES]: input random seed
  *
- * Returns:
- *     - 0: Success
- *     - MLD_ERR_OUT_OF_MEMORY: If MLD_CONFIG_CUSTOM_ALLOC_FREE is
- *         used and an allocation via MLD_CUSTOM_ALLOC returned NULL.
- *     - MLD_ERR_FAIL: Other kinds of failure, incl. PCT failure
- *         if MLD_CONFIG_KEYGEN_PCT is enabled.
+ * Returns:     - 0: Success
+ *              - MLD_ERR_OUT_OF_MEMORY: If MLD_CONFIG_CUSTOM_ALLOC_FREE is
+ *                  used and an allocation via MLD_CUSTOM_ALLOC returned NULL.
+ *              - MLD_ERR_FAIL: Other kinds of failure, incl. PCT failure
+ *                  if MLD_CONFIG_KEYGEN_PCT is enabled.
  *
  * Specification: Implements @[FIPS204 Algorithm 6 (ML-DSA.KeyGen_internal)]
  *
@@ -489,6 +487,54 @@ MLD_API_MUST_CHECK_RETURN_VALUE
 int MLD_API_NAMESPACE(verify_extmu)(
     const uint8_t *sig, size_t siglen, const uint8_t mu[MLDSA_CRHBYTES],
     const uint8_t pk[MLDSA_PUBLICKEYBYTES(MLD_CONFIG_API_PARAMETER_SET)]);
+
+/* Streaming verify API: allows feeding the message in fragments. */
+MLD_API_QUALIFIER
+MLD_API_MUST_CHECK_RETURN_VALUE
+int MLD_API_NAMESPACE(verify_stream_init)(
+    mld_shake256ctx *state,
+    const uint8_t pk[MLDSA_PUBLICKEYBYTES(MLD_CONFIG_API_PARAMETER_SET)],
+    const uint8_t *ctx, size_t ctxlen);
+
+MLD_API_QUALIFIER
+MLD_API_MUST_CHECK_RETURN_VALUE
+int MLD_API_NAMESPACE(verify_stream_update)(
+    mld_shake256ctx *state, const uint8_t *m, size_t mlen);
+
+MLD_API_QUALIFIER
+MLD_API_MUST_CHECK_RETURN_VALUE
+int MLD_API_NAMESPACE(verify_stream_final)(
+    mld_shake256ctx *state, const uint8_t *sig, size_t siglen,
+    const uint8_t pk[MLDSA_PUBLICKEYBYTES(MLD_CONFIG_API_PARAMETER_SET)]);
+
+/* end buffer-based wrappers */
+
+/* Buffer-based wrappers: callers may allocate a byte buffer of
+ * `crypto_sign_verify_stream_state_size()` bytes and pass it to these
+ * functions without including internal backend headers. */
+MLD_API_QUALIFIER
+MLD_API_MUST_CHECK_RETURN_VALUE
+size_t crypto_sign_verify_stream_state_size(void);
+
+MLD_API_QUALIFIER
+MLD_API_MUST_CHECK_RETURN_VALUE
+int crypto_sign_verify_stream_init_buf(void *statebuf,
+                                      const uint8_t pk[MLDSA_PUBLICKEYBYTES(MLD_CONFIG_API_PARAMETER_SET)],
+                                      const uint8_t *ctx, size_t ctxlen);
+
+MLD_API_QUALIFIER
+MLD_API_MUST_CHECK_RETURN_VALUE
+int crypto_sign_verify_stream_update_buf(void *statebuf, const uint8_t *m,
+                                        size_t mlen);
+
+MLD_API_QUALIFIER
+MLD_API_MUST_CHECK_RETURN_VALUE
+int crypto_sign_verify_stream_final_buf(void *statebuf, const uint8_t *sig,
+                                       size_t siglen,
+                                       const uint8_t pk[MLDSA_PUBLICKEYBYTES(MLD_CONFIG_API_PARAMETER_SET)]);
+
+MLD_API_QUALIFIER
+void crypto_sign_verify_stream_release_buf(void *statebuf);
 
 /*************************************************
  * Name:        crypto_sign_open

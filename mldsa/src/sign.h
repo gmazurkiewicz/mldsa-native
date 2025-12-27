@@ -22,6 +22,7 @@
 #include "poly.h"
 #include "polyvec.h"
 #include "sys.h"
+#include "symmetric.h"
 
 #if defined(MLD_CHECK_APIS)
 /* Include to ensure consistency between internal sign.h
@@ -683,6 +684,63 @@ __contract__(
   requires(memory_no_alias(pk, MLDSA_CRYPTO_PUBLICKEYBYTES))
   ensures(return_value == 0 || return_value == MLD_ERR_FAIL || return_value == MLD_ERR_OUT_OF_MEMORY)
 );
+
+/* Streaming verification API
+ *
+ * These functions allow verifying a signature over a message provided in
+ * multiple discontiguous buffers. Usage:
+ *
+ *   mld_shake256ctx st;
+ *   crypto_sign_verify_stream_init(&st, pk, ctx, ctxlen);
+ *   crypto_sign_verify_stream_update(&st, buf1, len1);
+ *   crypto_sign_verify_stream_update(&st, buf2, len2);
+ *   ret = crypto_sign_verify_stream_final(&st, sig, siglen, pk);
+ */
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_init(mld_shake256ctx *state,
+                                  const uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES],
+                                  const uint8_t *ctx, size_t ctxlen);
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_update(mld_shake256ctx *state,
+                                    const uint8_t *m, size_t mlen);
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_final(mld_shake256ctx *state,
+                                   const uint8_t *sig, size_t siglen,
+                                   const uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES]);
+
+/* Opaque-buffer streaming wrappers: callers that cannot/should not include
+ * internal backend headers can allocate a byte buffer of
+ * `crypto_sign_verify_stream_state_size()` and pass it to the `_buf`
+ * variants below. The library casts the buffer to the concrete
+ * `mld_shake256ctx` internally. */
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+size_t crypto_sign_verify_stream_state_size(void);
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_init_buf(void *statebuf,
+                                      const uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES],
+                                      const uint8_t *ctx, size_t ctxlen);
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_update_buf(void *statebuf,
+                                        const uint8_t *m, size_t mlen);
+
+MLD_MUST_CHECK_RETURN_VALUE
+MLD_EXTERNAL_API
+int crypto_sign_verify_stream_final_buf(void *statebuf,
+                                       const uint8_t *sig, size_t siglen,
+                                       const uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES]);
+
+MLD_EXTERNAL_API
+void crypto_sign_verify_stream_release_buf(void *statebuf);
 
 /* Maximum formatted domain separation message length:
  * - Pure ML-DSA: 0x00 || ctxlen || ctx (max 255)
